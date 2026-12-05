@@ -54,3 +54,5 @@ Toutes listées et commentées dans `.env.example`. API et worker refusent de d�
 - Développement local sans Docker (moto) : créer les buckets `yianen-public` / `yianen-private` (`curl -X PUT http://127.0.0.1:9000/yianen-public`).
 - Parcours Playwright back-office : comptes et données créés par la même fixture (`E2E_SEED=0` pour s'en passer) ; variables `SELLER_URL`, `ADMIN_URL`, `API_URL`.
 - Vercel (applications Next.js uniquement) : voir `docs/DEPLOIEMENT_VERCEL.md` ; chaque application a son `vercel.json`.
+
+- Windows Server sans Docker : voir `docs/DEPLOIEMENT_WINDOWS.md` (`infrastructure/windows/install-yianen.ps1`, `update-yianen.ps1`).
