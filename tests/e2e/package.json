@@ -1,0 +1,19 @@
+{
+  "name": "@yianen/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@node-rs/argon2": "^2.2.2",
+    "@playwright/test": "^1.56.0",
+    "@types/node": "^22.0.0",
+    "@yianen/database": "workspace:*",
+    "@yianen/search": "workspace:*",
+    "ioredis": "^5.4.0",
+    "typescript": "~5.7.0",
+    "ulid": "^2.3.0"
+  }
+}

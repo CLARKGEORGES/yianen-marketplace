@@ -1,0 +1,30 @@
+{
+  "name": "yianen-marketplace",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e --concurrency=1",
+    "format": "prettier --write .",
+    "infra:up": "docker compose -f infrastructure/docker/docker-compose.yml --env-file .env up -d",
+    "infra:down": "docker compose -f infrastructure/docker/docker-compose.yml --env-file .env down",
+    "db:generate": "pnpm --filter @yianen/database generate",
+    "db:migrate:dev": "pnpm --filter @yianen/database migrate:dev",
+    "db:migrate:deploy": "pnpm --filter @yianen/database migrate:deploy",
+    "db:seed": "pnpm --filter @yianen/database seed",
+    "db:verify": "pnpm --filter @yianen/database verify",
+    "openapi:generate": "pnpm --filter @yianen/api openapi:export && pnpm --filter @yianen/api-client generate"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.0",
+    "prettier": "^3.6.0",
+    "typescript": "~5.7.0"
+  }
+}

@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  quality:
+    name: Lint, types, tests unitaires
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+      - run: pnpm turbo run lint typecheck test
+      - name: Spécification OpenAPI et client à jour
+        run: |
+          pnpm --filter @yianen/api openapi:export
+          pnpm --filter @yianen/api-client generate
+          git diff --exit-code -- packages/api-client || (echo "::error::Lancer pnpm openapi:generate et committer" && exit 1)
+
+  integration:
+    name: Intégration (MySQL 8.4, Redis, Meilisearch) + E2E
+    runs-on: ubuntu-24.04
+    needs: quality
+    services:
+      mysql:
+        image: mysql:8.4
+        env: { MYSQL_ROOT_PASSWORD: root, MYSQL_DATABASE: yianen }
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot --silent" --health-interval 5s --health-retries 30
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 20
+      meilisearch:
+        image: getmeili/meilisearch:v1.12
+        env: { MEILI_MASTER_KEY: ci_master_key_0123456789abcdef, MEILI_NO_ANALYTICS: "true" }
+        ports: ["7700:7700"]
+    env:
+      DATABASE_URL: mysql://yianen_app:ci_app@127.0.0.1:3306/yianen
+      MIGRATION_DATABASE_URL: mysql://yianen_migrator:ci_migrator@127.0.0.1:3306/yianen
+      SHADOW_DATABASE_URL: mysql://yianen_migrator:ci_migrator@127.0.0.1:3306/yianen_shadow
+      APP_DB_USER: yianen_app
+      APP_DB_HOST: "%"
+      REDIS_URL: redis://127.0.0.1:6379
+      MEILISEARCH_HOST: http://127.0.0.1:7700
+      MEILISEARCH_API_KEY: ci_master_key_0123456789abcdef
+      API_INTERNAL_URL: http://127.0.0.1:4000
+      JWT_ACCESS_SECRET: ci-only-secret-ci-only-secret-ci-only-0123
+      OTP_PEPPER: ci-only-pepper-ci-only-pepper-ci-only-0123
+      PAYOUT_DATA_KEY: Y2ktb25seS1rZXktY2ktb25seS1rZXktY2ktb25seTA=
+      OTP_DELIVERY: log
+      COOKIE_SECURE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Stockage S3 de test (moto)
+        run: |
+          pip install --quiet "moto[server]"
+          (moto_server -H 127.0.0.1 -p 9000 > /tmp/moto.log 2>&1 &)
+          npx wait-on -t 30000 http://127.0.0.1:9000/
+          # Buckets utilisés par l'API démarrée pour Playwright (photos produits, pièces vendeurs)
+          curl -sf -X PUT http://127.0.0.1:9000/yianen-public && curl -sf -X PUT http://127.0.0.1:9000/yianen-private
+      - name: Comptes MySQL (migrations / application)
+        run: |
+          mysql -h127.0.0.1 -uroot -proot -e "SET GLOBAL log_bin_trust_function_creators=1;
+            CREATE DATABASE yianen_shadow;
+            CREATE USER 'yianen_migrator'@'%' IDENTIFIED BY 'ci_migrator';
+            GRANT ALL ON yianen.* TO 'yianen_migrator'@'%'; GRANT ALL ON yianen_shadow.* TO 'yianen_migrator'@'%';
+            GRANT GRANT OPTION ON yianen.* TO 'yianen_migrator'@'%';
+            CREATE USER 'yianen_app'@'%' IDENTIFIED BY 'ci_app';"
+      - run: pnpm turbo run build
+      - name: Migrations + contraintes + droits
+        run: pnpm db:migrate:deploy
+      - name: Le schéma Prisma et les migrations sont synchronisés
+        working-directory: database
+        run: pnpm exec prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url "$SHADOW_DATABASE_URL" --exit-code
+      - name: Seeds (2 passages = idempotence)
+        run: pnpm db:seed && pnpm db:seed
+      - name: Protections base de données
+        run: pnpm db:verify
+      - name: Tests e2e API et worker
+        run: pnpm turbo run test:e2e --filter=@yianen/api --filter=@yianen/worker --concurrency=1
+      - name: Démarrage API et applications
+        run: |
+          (cd apps/api && node dist/main.js > /tmp/api.log 2>&1 &)
+          # Le serveur autonome Next.js ne sert pas les ressources statiques : elles sont copiées comme dans l'image Docker
+          cp -r apps/storefront/.next/static apps/storefront/.next/standalone/apps/storefront/.next/static
+          (cd apps/storefront && PORT=3000 node .next/standalone/apps/storefront/server.js > /tmp/sf.log 2>&1 &)
+          (cd apps/seller && pnpm exec next start --port 3001 > /tmp/seller.log 2>&1 &)
+          (cd apps/admin && pnpm exec next start --port 3002 > /tmp/admin.log 2>&1 &)
+          npx wait-on -t 60000 http://127.0.0.1:4000/health/ready http://127.0.0.1:3000 http://127.0.0.1:3001 http://127.0.0.1:3002
+      - name: Storybook (audit d'accessibilité du design system)
+        run: |
+          pnpm --filter @yianen/ui build-storybook
+          (npx http-server packages/ui/storybook-static -p 6006 -s &)
+          npx wait-on -t 60000 http://127.0.0.1:6006/index.json
+      - name: Playwright (applications + chaque story du design system, desktop et mobile)
+        working-directory: tests/e2e
+        env: { STORYBOOK_URL: "http://127.0.0.1:6006" }
+        run: pnpm exec playwright install --with-deps chromium && pnpm exec playwright test
+      - if: failure()
+        run: tail -n 100 /tmp/*.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: playwright-report, path: tests/e2e/playwright-report, retention-days: 7, if-no-files-found: ignore }
+
+  docker:
+    name: Images Docker
+    runs-on: ubuntu-24.04
+    needs: quality
+    strategy:
+      matrix:
+        include:
+          - { app: api, dockerfile: node-service.Dockerfile }
+          - { app: worker, dockerfile: node-service.Dockerfile }
+          - { app: storefront, dockerfile: next-app.Dockerfile }
+          - { app: seller, dockerfile: next-app.Dockerfile }
+          - { app: admin, dockerfile: next-app.Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infrastructure/docker/${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
+          push: false
+          tags: yianen/${{ matrix.app }}:ci
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}

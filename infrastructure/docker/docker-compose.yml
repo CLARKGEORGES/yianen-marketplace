@@ -1,0 +1,150 @@
+# YIANEN — environnement DEVELOPMENT
+#   pnpm infra:up                      → services (MySQL 8.4, Redis, Meilisearch, MinIO, Mailpit)
+#   docker compose ... --profile apps up -d --build → + API, worker et applications web en conteneurs
+name: yianen
+
+x-node-env: &node-env
+  NODE_ENV: production
+  APP_ENV: DEVELOPMENT
+  DATABASE_URL: mysql://yianen_app:${MYSQL_APP_PASSWORD}@mysql:3306/yianen
+  REDIS_URL: redis://redis:6379
+  MEILISEARCH_HOST: http://meilisearch:7700
+  MEILISEARCH_API_KEY: ${MEILI_MASTER_KEY}
+
+services:
+  mysql:
+    image: mysql:8.4
+    command: ["--default-time-zone=+00:00", "--log-bin-trust-function-creators=1"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: yianen
+      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD}
+      MYSQL_MIGRATOR_PASSWORD: ${MYSQL_MIGRATOR_PASSWORD}
+    ports: ["127.0.0.1:3306:3306"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"] # BullMQ exige noeviction
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.12
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: "true"
+    ports: ["127.0.0.1:7700:7700"]
+    volumes: [meili-data:/meili_data]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://127.0.0.1:7700/health || exit 1"]
+      interval: 5s
+      retries: 20
+
+  minio: # stockage compatible S3 (images produits, documents vendeurs)
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: [minio-data:/data]
+
+  minio-init: # crée les buckets ; le bucket public est lisible (images), le privé ne l'est jamais (pièces KYC)
+    image: minio/mc:latest
+    depends_on: [minio]
+    entrypoint: >
+      /bin/sh -c "until mc alias set local http://minio:9000 $${S3_ACCESS_KEY} $${S3_SECRET_KEY}; do sleep 1; done;
+      mc mb -p local/yianen-public local/yianen-private;
+      mc anonymous set download local/yianen-public;
+      mc anonymous set none local/yianen-private"
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+
+  mailpit: # capture des e-mails en développement (aucun envoi réel)
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+
+  # ---------- Applications (profil "apps") ----------
+  migrate:
+    profiles: [apps]
+    build: { context: ../.., dockerfile: infrastructure/docker/migrate.Dockerfile }
+    environment:
+      MIGRATION_DATABASE_URL: mysql://yianen_migrator:${MYSQL_MIGRATOR_PASSWORD}@mysql:3306/yianen
+      DATABASE_URL: mysql://yianen_app:${MYSQL_APP_PASSWORD}@mysql:3306/yianen
+      APP_DB_USER: yianen_app
+      APP_DB_HOST: "%"
+    depends_on: { mysql: { condition: service_healthy } }
+
+  api:
+    profiles: [apps]
+    build: { context: ../.., dockerfile: infrastructure/docker/node-service.Dockerfile, args: { APP: api } }
+    environment:
+      <<: *node-env
+      API_PORT: "4000"
+      CORS_ORIGINS: http://localhost:3000,http://localhost:3001,http://localhost:3002
+      SWAGGER_ENABLED: "true"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      OTP_PEPPER: ${OTP_PEPPER}
+      PAYOUT_DATA_KEY: ${PAYOUT_DATA_KEY}
+      OTP_DELIVERY: log
+      COOKIE_SECURE: "false"
+      S3_ENDPOINT: http://minio:9000
+      S3_FORCE_PATH_STYLE: "true"
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      S3_REGION: us-east-1
+      PUBLIC_ASSETS_BASE_URL: http://localhost:9000/yianen-public
+    ports: ["127.0.0.1:4000:4000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      meilisearch: { condition: service_healthy }
+
+  worker:
+    profiles: [apps]
+    build: { context: ../.., dockerfile: infrastructure/docker/node-service.Dockerfile, args: { APP: worker } }
+    environment: *node-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  storefront:
+    profiles: [apps]
+    build: { context: ../.., dockerfile: infrastructure/docker/next-app.Dockerfile, args: { APP: storefront } }
+    environment: { API_INTERNAL_URL: "http://api:4000", PUBLIC_SITE_URL: "http://localhost:3000", APP_ENV: DEVELOPMENT, PORT: "3000" }
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
+
+  seller:
+    profiles: [apps]
+    build: { context: ../.., dockerfile: infrastructure/docker/next-app.Dockerfile, args: { APP: seller } }
+    environment: { API_INTERNAL_URL: "http://api:4000", APP_ENV: DEVELOPMENT, PORT: "3000" }
+    ports: ["127.0.0.1:3001:3000"]
+    depends_on: [api]
+
+  admin:
+    profiles: [apps]
+    build: { context: ../.., dockerfile: infrastructure/docker/next-app.Dockerfile, args: { APP: admin } }
+    environment: { API_INTERNAL_URL: "http://api:4000", APP_ENV: DEVELOPMENT, PORT: "3000" }
+    ports: ["127.0.0.1:3002:3000"]
+    depends_on: [api]
+
+volumes:
+  mysql-data:
+  redis-data:
+  meili-data:
+  minio-data:

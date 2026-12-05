@@ -1,0 +1,16 @@
+!.env.example
+*.tsbuildinfo
+.env
+.env.*
+.next
+.turbo
+coverage
+dist
+generated/
+next-env.d.ts
+node_modules
+storybook-static
+tests/e2e/playwright-report
+tests/e2e/test-results
+dump.rdb
+.vercel

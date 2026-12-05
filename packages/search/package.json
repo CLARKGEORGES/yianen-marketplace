@@ -1,0 +1,43 @@
+{
+  "name": "@yianen/search",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Index Meilisearch des produits : configuration, documents, client HTTP minimal",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "jest --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test"
+  },
+  "devDependencies": {
+    "@yianen/config": "workspace:*",
+    "eslint": "^10.0.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.4.0",
+    "@types/jest": "^29.5.0",
+    "@types/node": "^22.0.0",
+    "typescript": "~5.7.0"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "coverageThreshold": {
+      "global": {
+        "branches": 70,
+        "functions": 90,
+        "lines": 95
+      }
+    },
+    "collectCoverageFrom": [
+      "src/index.ts"
+    ]
+  },
+  "dependencies": {
+    "@yianen/database": "workspace:*"
+  }
+}

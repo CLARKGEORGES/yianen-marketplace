@@ -1,0 +1,15 @@
+{
+  "name": "@yianen/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Client HTTP typé, généré depuis la spécification OpenAPI de l'API",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "generate": "openapi-typescript openapi.json -o src/schema.d.ts",
+    "check:fresh": "openapi-typescript openapi.json -o /tmp/yianen-schema.d.ts && diff -q /tmp/yianen-schema.d.ts src/schema.d.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src"
+  },
+  "dependencies": { "openapi-fetch": "^0.17.0" },
+  "devDependencies": { "@yianen/config": "workspace:*", "eslint": "^10.0.0", "openapi-typescript": "^7.13.0", "typescript": "~5.7.0" }
+}

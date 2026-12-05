@@ -1,0 +1,1 @@
+{ "extends": "@yianen/config/tsconfig.next.json", "compilerOptions": { "jsx": "react-jsx", "incremental": false, "plugins": [], "types": ["jest", "node"] }, "include": ["src", "stories", "test", ".storybook"] }

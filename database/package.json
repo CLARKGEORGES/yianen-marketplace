@@ -1,0 +1,48 @@
+{
+  "name": "@yianen/database",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "validate": "prisma validate",
+    "format": "prisma format",
+    "generate": "prisma generate",
+    "migrate:dev": "prisma migrate dev",
+    "migrate:deploy": "prisma migrate deploy && node scripts/apply-sql.mjs",
+    "apply-sql": "node scripts/apply-sql.mjs",
+    "seed": "tsx seeds/seed.ts",
+    "verify": "node scripts/verify-integrity.mjs",
+    "ddl:reference": "node scripts/generate-reference-ddl.mjs > sql/reference/schema_reference.sql",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc --noEmit",
+    "build": "prisma generate && tsc -p tsconfig.build.json",
+    "lint": "eslint src seeds"
+  },
+  "dependencies": {
+    "@prisma/adapter-mariadb": "6.19.3",
+    "@prisma/client": "6.19.3",
+    "dotenv": "^16.6.1",
+    "ulid": "^2.3.0"
+  },
+  "devDependencies": {
+    "@prisma/internals": "6.19.3",
+    "@types/node": "^22.0.0",
+    "mysql2": "^3.24.6",
+    "prisma": "6.19.3",
+    "tsx": "^4.19.0",
+    "typescript": "~5.7.0",
+    "@yianen/config": "workspace:*",
+    "eslint": "^10.0.0"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "generated",
+    "prisma",
+    "sql",
+    "scripts",
+    "seeds",
+    "prisma.config.ts",
+    "tsconfig.json"
+  ]
+}

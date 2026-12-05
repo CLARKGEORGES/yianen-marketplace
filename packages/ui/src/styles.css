@@ -1,0 +1,84 @@
+/* =====================================================================
+   YIANEN — Jetons du design system (Tailwind CSS 4)
+   Identité : vert « Banco » (confiance, forêt du Banco d'Abidjan)
+              + orange « Soleil » (énergie, bonnes affaires).
+   Typographie : Plus Jakarta Sans (auto-hébergée, aucun appel externe).
+   ===================================================================== */
+@import "@fontsource-variable/plus-jakarta-sans/wght.css";
+
+@theme {
+  /* Vert Banco — couleur principale (actions, liens, navigation) */
+  --color-primary-50: oklch(0.97 0.02 165);
+  --color-primary-100: oklch(0.93 0.045 165);
+  --color-primary-200: oklch(0.87 0.08 165);
+  --color-primary-300: oklch(0.78 0.11 165);
+  --color-primary-400: oklch(0.66 0.13 165);
+  --color-primary-500: oklch(0.56 0.12 165);
+  --color-primary-600: oklch(0.48 0.105 165);
+  --color-primary-700: oklch(0.41 0.09 165);
+  --color-primary-800: oklch(0.34 0.07 165);
+  --color-primary-900: oklch(0.27 0.055 165);
+  --color-primary-950: oklch(0.2 0.04 165);
+
+  /* Orange Soleil — accent (promotions, badges, mise en avant) */
+  --color-accent-50: oklch(0.97 0.03 70);
+  --color-accent-100: oklch(0.93 0.06 70);
+  --color-accent-200: oklch(0.88 0.1 68);
+  --color-accent-300: oklch(0.82 0.14 65);
+  --color-accent-400: oklch(0.76 0.16 60);
+  --color-accent-500: oklch(0.7 0.18 52);
+  --color-accent-600: oklch(0.62 0.18 45);
+  --color-accent-700: oklch(0.53 0.16 42);
+  --color-accent-800: oklch(0.44 0.13 40);
+  --color-accent-900: oklch(0.36 0.1 40);
+
+  /* Neutres chauds */
+  --color-canvas: oklch(0.985 0.004 85);   /* fond de page */
+  --color-surface: oklch(1 0 0);           /* cartes, panneaux */
+  --color-subtle: oklch(0.96 0.006 85);    /* zones secondaires */
+  --color-line: oklch(0.9 0.008 85);       /* bordures */
+  --color-line-strong: oklch(0.82 0.01 85);
+  --color-ink: oklch(0.22 0.015 260);      /* texte principal */
+  --color-ink-soft: oklch(0.38 0.015 260);
+  --color-muted: oklch(0.5 0.015 260);     /* texte secondaire (contraste AA sur canvas) */
+
+  /* États */
+  --color-success: oklch(0.52 0.13 150);
+  --color-success-soft: oklch(0.95 0.04 150);
+  --color-warning: oklch(0.6 0.14 70);
+  --color-warning-soft: oklch(0.96 0.05 85);
+  --color-danger: oklch(0.53 0.19 27);
+  --color-danger-soft: oklch(0.96 0.03 27);
+  --color-info: oklch(0.52 0.13 245);
+  --color-info-soft: oklch(0.95 0.03 245);
+
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+
+  --shadow-card: 0 1px 2px oklch(0.22 0.015 260 / 0.06), 0 1px 3px oklch(0.22 0.015 260 / 0.08);
+  --shadow-raised: 0 4px 12px oklch(0.22 0.015 260 / 0.1), 0 2px 4px oklch(0.22 0.015 260 / 0.06);
+  --shadow-overlay: 0 16px 40px oklch(0.22 0.015 260 / 0.18);
+
+  --animate-fade-in: fade-in 150ms ease-out;
+  --animate-slide-in-left: slide-in-left 200ms ease-out;
+  --animate-slide-in-right: slide-in-right 200ms ease-out;
+  --animate-zoom-in: zoom-in 150ms ease-out;
+
+  @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+  @keyframes slide-in-left { from { transform: translateX(-100%) } to { transform: translateX(0) } }
+  @keyframes slide-in-right { from { transform: translateX(100%) } to { transform: translateX(0) } }
+  @keyframes zoom-in { from { opacity: 0; transform: translate(-50%, -48%) scale(0.97) } to { opacity: 1; transform: translate(-50%, -50%) scale(1) } }
+}
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body { background: var(--color-canvas); color: var(--color-ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  :focus-visible { outline: 2px solid var(--color-primary-600); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
+}
