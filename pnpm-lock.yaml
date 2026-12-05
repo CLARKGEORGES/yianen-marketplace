@@ -373,6 +373,9 @@ importers:
 
   database:
     dependencies:
+      '@node-rs/argon2':
+        specifier: ^2.2.2
+        version: 2.2.2
       '@prisma/adapter-mariadb':
         specifier: 6.19.3
         version: 6.19.3

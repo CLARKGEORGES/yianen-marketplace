@@ -1,7 +1,8 @@
 // Seed des référentiels YIANEN — idempotent (peut être relancé sans doublon).
 // Usage : DATABASE_URL=... pnpm db:seed
 // Super administrateur initial : créé seulement si SEED_SUPERADMIN_EMAIL et
-// SEED_SUPERADMIN_PASSWORD_HASH (argon2id, calculé hors du dépôt) sont fournis.
+// SEED_SUPERADMIN_PASSWORD_HASH (argon2id) ou SEED_SUPERADMIN_PASSWORD (mot de passe initial, à retirer ensuite) sont fournis.
+import { Algorithm, hash as argon2Hash } from '@node-rs/argon2';
 import { PrismaClient, Prisma } from '../generated/client';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import { ulid } from 'ulid';
@@ -103,9 +104,14 @@ async function seedSettings() {
 
 async function seedSuperAdmin() {
   const email = process.env.SEED_SUPERADMIN_EMAIL;
-  const passwordHash = process.env.SEED_SUPERADMIN_PASSWORD_HASH;
+  // Hash fourni, ou mot de passe initial (hébergeur sans console) haché ici avec les paramètres de l'API ;
+  // la variable est à retirer après le premier déploiement.
+  const plain = process.env.SEED_SUPERADMIN_PASSWORD;
+  if (plain !== undefined && plain.length < 12) throw new Error('SEED_SUPERADMIN_PASSWORD : 12 caractères minimum');
+  const passwordHash = process.env.SEED_SUPERADMIN_PASSWORD_HASH
+    ?? (plain ? await argon2Hash(plain, { algorithm: Algorithm.Argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 }) : undefined);
   if (!email || !passwordHash) {
-    console.log('  super administrateur : ignoré (SEED_SUPERADMIN_EMAIL / SEED_SUPERADMIN_PASSWORD_HASH absents)');
+    console.log('  super administrateur : ignoré (SEED_SUPERADMIN_EMAIL et SEED_SUPERADMIN_PASSWORD[_HASH] requis)');
     return;
   }
   if (!passwordHash.startsWith('$argon2id$')) throw new Error('SEED_SUPERADMIN_PASSWORD_HASH doit être un hash argon2id');
