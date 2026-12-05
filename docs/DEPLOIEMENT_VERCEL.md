@@ -47,3 +47,20 @@ Côté API : `COOKIE_SECURE=true`, `TRUST_PROXY` réglé pour l'hébergeur de l'
 ## 5. Points d'attention
 - L'API étant exposée sur Internet (Vercel ne peut pas joindre un réseau privé), la limitation de débit se fie à `X-Forwarded-For` : à durcir avant l'ouverture publique (secret partagé entre les applications et l'API, ou API derrière un pare-feu applicatif) — prévu en Phase 14.
 - Ne pas ouvrir le paiement en ligne ni la production publique tant que la Phase 9 et les validations juridiques ne sont pas faites.
+
+## 6. Backend sur Railway
+
+Services (un projet Railway « yianen ») :
+
+| Service | Source | Variables clés |
+|---|---|---|
+| MySQL 8 | modèle Railway | — |
+| Redis | modèle Railway | — |
+| Meilisearch | image `getmeili/meilisearch:v1.12` + volume `/meili_data` | `MEILI_MASTER_KEY`, `MEILI_ENV=production` |
+| ClamAV | image `clamav/clamav:stable` (port 3310, réseau privé) | — |
+| migrate (ponctuel) | dépôt GitHub, `RAILWAY_DOCKERFILE_PATH=infrastructure/railway/migrate.Dockerfile` | `MIGRATION_DATABASE_URL` (root), `DATABASE_URL` (root), `APP_DB_USER`, `APP_DB_PASSWORD`, `SEED_SUPERADMIN_EMAIL`, `SEED_SUPERADMIN_PASSWORD_HASH` |
+| api | dépôt GitHub, `RAILWAY_DOCKERFILE_PATH=infrastructure/railway/api.Dockerfile`, domaine public | `DATABASE_URL` (compte applicatif), `REDIS_URL`, `MEILISEARCH_HOST`/`_API_KEY`, `JWT_ACCESS_SECRET`, `OTP_PEPPER`, `PAYOUT_DATA_KEY`, `CLAMAV_HOST`, `S3_*`, `APP_ENV=STAGING`, `TRUST_PROXY=true`, `API_PORT=4000` |
+| worker | dépôt GitHub, `RAILWAY_DOCKERFILE_PATH=infrastructure/railway/worker.Dockerfile` | mêmes connexions que l'API |
+
+Les Dockerfiles Railway n'utilisent pas de cache BuildKit (contrainte Railway). `prepare-mysql.mjs` crée le compte applicatif sans droits ; `apply-sql.mjs` attribue ensuite les droits limités (aucun UPDATE/DELETE sur les tables en ajout seul).
+Les secrets sont générés aléatoirement et saisis directement dans Railway ; ils ne sont jamais écrits dans le dépôt.
