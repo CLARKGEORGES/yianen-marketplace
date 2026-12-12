@@ -14,22 +14,25 @@
     "ddl:reference": "node scripts/generate-reference-ddl.mjs > sql/reference/schema_reference.sql",
     "typecheck": "tsc --noEmit",
     "test": "tsc --noEmit",
-    "build": "prisma generate && tsc -p tsconfig.build.json",
-    "lint": "eslint src seeds"
+    "build": "prisma generate && tsc -p tsconfig.build.json && pnpm build:seed",
+    "lint": "eslint src seeds",
+    "migrate:offline": "node scripts/migrate-deploy.mjs && node scripts/apply-sql.mjs",
+    "build:seed": "esbuild seeds/seed.ts --bundle --platform=node --target=node22 --format=cjs --packages=external --external:../generated/client --outfile=dist/seed.cjs"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",
     "@prisma/adapter-mariadb": "6.19.3",
     "@prisma/client": "6.19.3",
     "dotenv": "^16.6.1",
+    "mysql2": "^3.26.6",
     "ulid": "^2.3.0"
   },
   "devDependencies": {
     "@prisma/internals": "6.19.3",
     "@types/node": "^22.0.0",
     "@yianen/config": "workspace:*",
+    "esbuild": "^0.28.2",
     "eslint": "^10.0.0",
-    "mysql2": "^3.24.6",
     "prisma": "6.19.3",
     "tsx": "^4.19.0",
     "typescript": "~5.7.0"

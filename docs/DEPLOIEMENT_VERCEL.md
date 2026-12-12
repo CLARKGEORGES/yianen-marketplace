@@ -1,5 +1,7 @@
 # Déploiement des applications web sur Vercel
 
+> **Remplacé le 12/12/2026** par l'hébergement complet sur le serveur Windows : voir [DEPLOIEMENT_WINDOWS.md](DEPLOIEMENT_WINDOWS.md). Ce document reste valable pour un hébergement cloud.
+
 Vercel héberge **les trois applications Next.js** (site marchand, portail vendeur, back-office).
 Il n'héberge **pas** le reste de la plateforme, qui tourne en continu ou garde des données :
 

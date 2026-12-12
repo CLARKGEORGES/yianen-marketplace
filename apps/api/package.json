@@ -28,6 +28,7 @@
     "@yianen/domain": "workspace:*",
     "@yianen/search": "workspace:*",
     "@yianen/validation": "workspace:*",
+    "busboy": "^1.6.0",
     "cookie-parser": "^1.4.7",
     "helmet": "^8.1.0",
     "image-size": "^2.1.0",
@@ -40,6 +41,7 @@
   },
   "devDependencies": {
     "@nestjs/testing": "^11.1.0",
+    "@types/busboy": "^1.5.5",
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.0",
     "@types/jest": "^29.5.0",

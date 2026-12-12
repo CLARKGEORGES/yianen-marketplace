@@ -1,298 +1,287 @@
 <#
-.SYNOPSIS
-  Installation du backend YIANEN MARKETPLACE sur Windows Server 2022 (sans Docker).
+  Installe OU met à jour YIANEN MARKETPLACE sur le serveur Windows, à partir d'une publication autonome
+  (build-release.mjs, construite sur le poste de build) : aucun Git, pnpm ni accès à npm sur le serveur.
 
-.DESCRIPTION
-  Installe et configure : base MySQL (comptes séparés migrations / application), Meilisearch,
-  configuration de l'antivirus ClamAV, API et worker NestJS en services Windows (WinSW),
-  site IIS de reverse proxy (facultatif). Les secrets sont générés SUR CE SERVEUR et écrits
-  dans C:\YIANEN\config (accès réservé aux administrateurs) : ils ne transitent nulle part ailleurs.
+  Prérequis (voir docs/DEPLOIEMENT_WINDOWS.md) : Node.js 22 LTS, Memurai (Redis pour Windows), ClamAV,
+  install-mysql.ps1 déjà passé. IIS est configuré ensuite par configure-iis.ps1.
 
-  Pré-requis installés à la main (installateurs officiels, voir docs/DEPLOIEMENT_WINDOWS.md) :
-  Node.js 22 LTS, Git, MySQL 8.4, Memurai (Redis pour Windows), ClamAV, et pour HTTPS : IIS +
-  URL Rewrite + Application Request Routing.
+  Première installation (PowerShell administrateur, depuis le dossier deploy\ de la publication décompressée) :
+    .\install-yianen.ps1 -Root C:\YIANEN -Release C:\temp\yianen-AAAAMMJJ-HHMMSS -Domain yianen.ci -AdminEmail direction@yianen.ci
+  Mise à jour : la même commande avec la nouvelle publication, sans -AdminEmail.
 
-  Le script est relançable : il ne régénère pas les secrets existants et ne recrée pas la base.
-
-.EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\install-yianen.ps1 -ApiDomain api.yianen.ci -AdminEmail moi@exemple.com
+  Déroulé :
+    1. contrôles (Node, MySQL, Memurai, ClamAV, publication complète et construite pour ce domaine) ;
+    2. arrêt des services YIANEN, version en place gardée dans <Root>\app.previous (retour arrière : rollback-yianen.ps1),
+       copie de la nouvelle version dans <Root>\app ;
+    3. secrets créés à la PREMIÈRE installation puis toujours réutilisés, jamais affichés (<Root>\secrets) ;
+    4. configuration (<Root>\config\*.env) ;
+    5. base : migrations, contraintes et droits, référentiels, contrôle d'intégrité ; à la première installation,
+       super administrateur (mot de passe saisi masqué, jamais écrit sur le disque) ;
+    6. antivirus ClamAV (service clamd + mise à jour quotidienne des signatures) ;
+    7. services Windows : yianen-meilisearch, yianen-api, yianen-worker, yianen-storefront, yianen-seller, yianen-admin
+       (compte LocalService, redémarrage automatique, journaux dans <Root>\logs) ;
+    8. contrôles : santé de l'API, page /etat des trois sites, tous les ports limités à 127.0.0.1.
+  Une mise à jour coupe les sites quelques dizaines de secondes : la faire hors affluence, après une sauvegarde
+  (Start-ScheduledTask 'YIANEN - sauvegarde').
 #>
 [CmdletBinding()]
 param(
-  [string]$Root = 'C:\YIANEN',
-  [string]$Repo = 'https://github.com/CLARKGEORGES/yianen-marketplace.git',
-  [string]$Branch = 'main',
-  [string]$ApiDomain = '',
-  [string]$AdminEmail = '',
-  [string]$MySqlBin = 'C:\Program Files\MySQL\MySQL Server 8.4\bin',
-  [string]$ClamAvDir = 'C:\Program Files\ClamAV',
-  [string]$MeiliVersion = 'v1.12.8',
-  [string]$WinSwVersion = 'v2.12.0',
-  [string]$S3Bucket = '',
-  [string]$S3PrivateBucket = '',
-  [string]$S3Region = 'eu-west-3',
-  [ValidateSet('STAGING', 'PRODUCTION')][string]$AppEnv = 'STAGING',
-  [int]$ApiPort = 4000,
-  [int]$MeiliPort = 7700
+  [Parameter(Mandatory)] [string] $Root,
+  [Parameter(Mandatory)] [string] $Release,
+  [Parameter(Mandatory)] [string] $Domain,
+  [string] $StorefrontHost = '',
+  [string] $SellerHost = '',
+  [string] $AdminHost = '',
+  [string] $ApiHost = '',
+  [string] $AdminEmail = '',
+  [ValidateSet('STAGING', 'PRODUCTION')] [string] $AppEnv = 'STAGING',
+  [int] $MySqlPort = 3306,
+  [int] $RedisPort = 6379,
+  [string] $ClamAvDir = 'C:\Program Files\ClamAV',
+  [int] $ApiPort = 4000,
+  [int] $StorefrontPort = 3000,
+  [int] $SellerPort = 3001,
+  [int] $AdminPort = 3002,
+  [int] $MeiliPort = 7700,
+  [int] $ClamdPort = 3310
 )
 $ErrorActionPreference = 'Stop'
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+. (Join-Path $PSScriptRoot 'common.ps1')
+Assert-Admin
 
-function Step($m) { Write-Host "`n=== $m ===" -ForegroundColor Cyan }
-function Ok($m) { Write-Host "  OK  $m" -ForegroundColor Green }
-function Fail($m) { Write-Host "  ERREUR  $m" -ForegroundColor Red; exit 1 }
+if (-not $StorefrontHost) { $StorefrontHost = "www.$Domain" }
+if (-not $SellerHost) { $SellerHost = "vendeur.$Domain" }
+if (-not $AdminHost) { $AdminHost = "admin.$Domain" }
+if (-not $ApiHost) { $ApiHost = "api.$Domain" }
+$Release = (Resolve-Path $Release).Path
+$app = Join-Path $Root 'app'
+$Sites = [ordered]@{ storefront = $StorefrontPort; seller = $SellerPort; admin = $AdminPort }
+$Ours = @('yianen-storefront', 'yianen-seller', 'yianen-admin', 'yianen-worker', 'yianen-api', 'yianen-meilisearch')
 
-# ---------------------------------------------------------------- 0. Contrôles
-Step 'Contrôles préalables'
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin) { Fail 'Lancer PowerShell « en tant qu’administrateur ».' }
-foreach ($cmd in 'node', 'git') { if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) { Fail "$cmd introuvable : installer le pré-requis puis rouvrir PowerShell." } }
-$nodeMajor = [int]((node -v).TrimStart('v').Split('.')[0])
-if ($nodeMajor -lt 22) { Fail "Node.js 22 ou plus requis (trouvé $(node -v))." }
-if (-not (Test-Path "$MySqlBin\mysql.exe")) { Fail "mysql.exe introuvable dans $MySqlBin (paramètre -MySqlBin)." }
+# ------------------------------------------------------------------------------------------------ 1. Contrôles
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+if (-not $node) { throw 'Node.js introuvable : installer Node.js 22 LTS (pour tous les utilisateurs).' }
+$major = [int]((& $node --version).TrimStart('v').Split('.')[0])
+if ($major -lt 22) { throw "Node.js $major détecté : version 22 ou plus récente requise." }
+foreach ($p in @('api\dist\main.js', 'api\node_modules\@yianen\database\dist\seed.cjs', 'api\node_modules\@node-rs\argon2-win32-x64-msvc', 'worker\dist\main.js',
+                 'sites\storefront\server.js', 'sites\seller\server.js', 'sites\admin\server.js', 'bin\meilisearch.exe', 'bin\WinSW-x64.exe', 'VERSION')) {
+  if (-not (Test-Path (Join-Path $Release $p))) { throw "Publication incomplète : $p introuvable dans $Release." }
+}
+$version = Get-Content -Raw (Join-Path $Release 'VERSION')
+if ($version -notmatch [regex]::Escape("boutique https://$StorefrontHost")) {
+  throw "Cette publication a été construite pour une autre adresse de boutique (voir VERSION) : relancer build-release.mjs --storefront-url https://$StorefrontHost"
+}
+if (-not (Get-Service 'yianen-mysql' -ErrorAction SilentlyContinue)) { throw 'Service yianen-mysql absent : lancer d''abord install-mysql.ps1.' }
+if ((Get-Service 'yianen-mysql').Status -ne 'Running') { Start-Service 'yianen-mysql' }
+$migPass = Get-StoredSecret $Root 'mysql-yianen-migrator'
+$appPass = Get-StoredSecret $Root 'mysql-yianen-app'
+if (-not $migPass -or -not $appPass) { throw "Mots de passe MySQL introuvables dans $Root\secrets : lancer install-mysql.ps1." }
 $memurai = Get-Service -Name 'Memurai*' -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $memurai) { Fail 'Service Memurai (Redis pour Windows) introuvable.' }
+if (-not $memurai) { throw 'Memurai (Redis pour Windows) absent : l''installer (https://www.memurai.com).' }
 if ($memurai.Status -ne 'Running') { Start-Service $memurai.Name }
-if (-not (Test-Path "$ClamAvDir\clamd.exe")) { Fail "ClamAV introuvable dans $ClamAvDir (paramètre -ClamAvDir)." }
-Ok "Node $(node -v), Git, MySQL, $($memurai.Name), ClamAV"
-
-foreach ($d in 'app', 'config', 'bin', 'data\meilisearch', 'logs', 'services') { New-Item -ItemType Directory -Force -Path "$Root\$d" | Out-Null }
-# Configuration et définitions de services (contiennent des secrets) : administrateurs et SYSTEM uniquement
-foreach ($d in 'config', 'services') {
-  icacls "$Root\$d" /inheritance:r /grant:r 'Administrateurs:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' 2>$null | Out-Null
-  if ($LASTEXITCODE -ne 0) { icacls "$Root\$d" /inheritance:r /grant:r 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' | Out-Null }
-}
-
-# ---------------------------------------------------------------- 1. Secrets (générés ici, une seule fois)
-Step 'Secrets'
-$secretsFile = "$Root\config\secrets.json"
-function RandB64([int]$n) { $b = New-Object byte[] $n; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) }
-function RandHex([int]$n) { $b = New-Object byte[] $n; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b | ForEach-Object { $_.ToString('x2') }) -join '' }
-if (Test-Path $secretsFile) {
-  $s = Get-Content $secretsFile -Raw | ConvertFrom-Json
-  Ok 'secrets existants conservés'
-} else {
-  $s = [pscustomobject]@{
-    jwt = RandB64 36; pepper = RandB64 36; payoutKey = RandB64 32
-    migratorPassword = RandHex 24; appPassword = RandHex 24; meiliKey = RandHex 24
+Assert-LoopbackOnly $RedisPort
+$clamd = Join-Path $ClamAvDir 'clamd.exe'
+$freshclam = Join-Path $ClamAvDir 'freshclam.exe'
+if (-not (Test-Path $clamd)) { throw "ClamAV introuvable dans $ClamAvDir (-ClamAvDir)." }
+foreach ($port in @($ApiPort, $MeiliPort) + $Sites.Values) {
+  $owner = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($owner) {
+    $proc = (Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.OwningProcess)").CommandLine
+    if ($proc -notmatch 'YIANEN|yianen|meilisearch') { throw "Le port $port est déjà utilisé par un autre programme ($proc)." }
   }
-  $s | ConvertTo-Json | Set-Content -Encoding UTF8 $secretsFile
-  Ok "secrets générés dans $secretsFile (ne jamais copier ce fichier ailleurs)"
 }
-
-# ---------------------------------------------------------------- 2. MySQL
-Step 'Base MySQL'
-$rootPwd = Read-Host 'Mot de passe root MySQL' -AsSecureString
-$rootPlain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($rootPwd))
-$myCnf = "$Root\config\root.cnf"
-Set-Content -Encoding ASCII $myCnf "[client]`nuser=root`npassword=$rootPlain`nhost=127.0.0.1`n"
-$sql = @"
-SET PERSIST log_bin_trust_function_creators = 1;
-CREATE DATABASE IF NOT EXISTS yianen CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE USER IF NOT EXISTS 'yianen_migrator'@'127.0.0.1' IDENTIFIED BY '$($s.migratorPassword)';
-ALTER USER 'yianen_migrator'@'127.0.0.1' IDENTIFIED BY '$($s.migratorPassword)';
-GRANT ALL PRIVILEGES ON yianen.* TO 'yianen_migrator'@'127.0.0.1' WITH GRANT OPTION;
-CREATE USER IF NOT EXISTS 'yianen_app'@'127.0.0.1' IDENTIFIED BY '$($s.appPassword)';
-ALTER USER 'yianen_app'@'127.0.0.1' IDENTIFIED BY '$($s.appPassword)';
-"@
-$sql | & "$MySqlBin\mysql.exe" "--defaults-extra-file=$myCnf"
-$mysqlExit = $LASTEXITCODE
-Remove-Item $myCnf -Force
-$rootPlain = $null
-if ($mysqlExit -ne 0) { Fail 'Échec de la préparation MySQL (mot de passe root ?).' }
-Ok 'base « yianen », comptes yianen_migrator (schéma) et yianen_app (application, droits posés à l’étape 5)'
-
-# ---------------------------------------------------------------- 3. Code source
-Step 'Code source'
-if (Test-Path "$Root\app\.git") {
-  git -C "$Root\app" fetch origin $Branch; git -C "$Root\app" checkout $Branch; git -C "$Root\app" pull --ff-only origin $Branch
-} else {
-  git clone --branch $Branch $Repo "$Root\app"
-}
-if ($LASTEXITCODE -ne 0) { Fail 'Récupération du dépôt impossible (connexion GitHub ?).' }
-Ok "dépôt à jour ($(git -C "$Root\app" rev-parse --short HEAD))"
-
-# ---------------------------------------------------------------- 4. Construction
-Step 'Installation des dépendances et construction (plusieurs minutes)'
-Push-Location "$Root\app"
-$env:COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'
-corepack enable
-pnpm install --frozen-lockfile
-if ($LASTEXITCODE -ne 0) { Pop-Location; Fail 'pnpm install a échoué.' }
-pnpm turbo run build --filter=@yianen/api... --filter=@yianen/worker...
-if ($LASTEXITCODE -ne 0) { Pop-Location; Fail 'La construction a échoué.' }
-Pop-Location
-Ok 'API et worker construits'
-
-# ---------------------------------------------------------------- 5. Migrations, contraintes, droits, référentiels
-Step 'Migrations et référentiels'
-$migratorUrl = "mysql://yianen_migrator:$($s.migratorPassword)@127.0.0.1:3306/yianen"
-$env:MIGRATION_DATABASE_URL = $migratorUrl
-$env:DATABASE_URL = $migratorUrl
-$env:APP_DB_USER = 'yianen_app'
-$env:APP_DB_HOST = '127.0.0.1'
+$firstInstall = -not (Test-Path (Join-Path $app 'api\dist\main.js'))
+if ($firstInstall -and -not $AdminEmail) { throw 'Première installation : -AdminEmail obligatoire (super administrateur).' }
+$adminPassword = $null
 if ($AdminEmail) {
-  $env:SEED_SUPERADMIN_EMAIL = $AdminEmail
-  $adm = Read-Host "Mot de passe du super administrateur $AdminEmail (12 caractères minimum ; laissé vide = compte existant conservé)" -AsSecureString
-  $admPlain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($adm))
-  if ($admPlain) { $env:SEED_SUPERADMIN_PASSWORD = $admPlain }
+  $s1 = Read-Host "Mot de passe du super administrateur $AdminEmail (12 caractères minimum, lettres et chiffres)" -AsSecureString
+  $s2 = Read-Host 'Confirmer le mot de passe' -AsSecureString
+  $plain = { param($s) [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
+  $adminPassword = & $plain $s1
+  if ($adminPassword -ne (& $plain $s2)) { throw 'Les deux mots de passe diffèrent.' }
+  if ($adminPassword.Length -lt 12 -or $adminPassword -notmatch '\p{L}' -or $adminPassword -notmatch '\d') { throw 'Mot de passe trop faible : 12 caractères minimum, avec lettres et chiffres.' }
 }
-Push-Location "$Root\app\database"
-pnpm exec prisma migrate deploy; if ($LASTEXITCODE -ne 0) { Pop-Location; Fail 'prisma migrate deploy a échoué.' }
-node scripts/apply-sql.mjs; if ($LASTEXITCODE -ne 0) { Pop-Location; Fail 'apply-sql a échoué.' }
-pnpm exec tsx seeds/seed.ts; if ($LASTEXITCODE -ne 0) { Pop-Location; Fail 'Le seed a échoué.' }
-$env:DATABASE_URL = "mysql://yianen_app:$($s.appPassword)@127.0.0.1:3306/yianen"
-node scripts/verify-integrity.mjs; if ($LASTEXITCODE -ne 0) { Pop-Location; Fail 'Contrôle d’intégrité de la base en échec.' }
-Pop-Location
-foreach ($v in 'MIGRATION_DATABASE_URL', 'DATABASE_URL', 'SEED_SUPERADMIN_PASSWORD', 'SEED_SUPERADMIN_EMAIL') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
-$admPlain = $null
-Ok 'schéma, contraintes, triggers, droits limités et référentiels en place'
 
-# ---------------------------------------------------------------- 6. Meilisearch + ClamAV
-Step 'Meilisearch'
-$meiliExe = "$Root\bin\meilisearch.exe"
-if (-not (Test-Path $meiliExe)) {
-  Invoke-WebRequest "https://github.com/meilisearch/meilisearch/releases/download/$MeiliVersion/meilisearch-windows-amd64.exe" -OutFile $meiliExe -UseBasicParsing
+# ------------------------------------------------------------------------------------------------ 2. Copie
+Write-Host '== Arrêt des services YIANEN'
+foreach ($s in $Ours) {
+  $svc = Get-Service $s -ErrorAction SilentlyContinue
+  if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service $s -Force; $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60)) }
 }
-Ok "Meilisearch $MeiliVersion"
+Write-Host '== Copie de la nouvelle version'
+if (-not $firstInstall) {
+  robocopy $app "$app.previous" /MIR /R:3 /W:5 /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "Copie de sauvegarde de la version en place en échec (robocopy $LASTEXITCODE)." }
+}
+robocopy $Release $app /MIR /R:3 /W:5 /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "Copie de la publication en échec (robocopy $LASTEXITCODE)." }
+robocopy (Join-Path $Release 'deploy') (Join-Path $Root 'deploy') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 
-Step 'Antivirus ClamAV'
-$clamdConf = "$ClamAvDir\clamd.conf"
-if (-not (Test-Path $clamdConf)) {
-  @"
-TCPSocket 3310
-TCPAddr 127.0.0.1
-LogFile "$ClamAvDir\clamd.log"
-DatabaseDirectory "$ClamAvDir\database"
-StreamMaxLength 25M
-"@ | Set-Content -Encoding ASCII $clamdConf
-}
-$freshConf = "$ClamAvDir\freshclam.conf"
-if (-not (Test-Path $freshConf)) {
-  @"
-DatabaseDirectory "$ClamAvDir\database"
-DatabaseMirror database.clamav.net
-UpdateLogFile "$ClamAvDir\freshclam.log"
-"@ | Set-Content -Encoding ASCII $freshConf
-}
-New-Item -ItemType Directory -Force -Path "$ClamAvDir\database" | Out-Null
-& "$ClamAvDir\freshclam.exe" "--config-file=$freshConf"
-if (-not (Get-Service -Name 'ClamD' -ErrorAction SilentlyContinue)) { & "$ClamAvDir\clamd.exe" --install-service }
-Start-Service ClamD -ErrorAction SilentlyContinue
-# Mise à jour quotidienne des signatures
-$taskAction = New-ScheduledTaskAction -Execute "$ClamAvDir\freshclam.exe" -Argument "--config-file=`"$freshConf`""
-Register-ScheduledTask -TaskName 'YIANEN-freshclam' -Action $taskAction -Trigger (New-ScheduledTaskTrigger -Daily -At 3am) -User 'SYSTEM' -Force | Out-Null
-Ok 'clamd sur 127.0.0.1:3310, signatures mises à jour chaque nuit'
+$config = Join-Path $Root 'config'
+$storage = Join-Path $Root 'data\storage'
+$meiliData = Join-Path $Root 'data\meilisearch'
+$logs = Join-Path $Root 'logs'
+foreach ($d in @("$storage\public", "$storage\private", $meiliData, $logs)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+# Racine fermée aux utilisateurs du serveur (par défaut, C:\ donne la lecture à tous) ; chaque dossier reçoit ensuite ses droits.
+Protect-Dir $Root @($LocalServiceAccount)
+Protect-Dir (Join-Path $Root 'secrets')
+Protect-Dir $config @($LocalServiceAccount)
+Protect-Dir $app @($LocalServiceAccount)
+& icacls (Join-Path $Root 'data') /grant "${LocalServiceAccount}:(OI)(CI)M" | Out-Null
+& icacls $logs /grant "${LocalServiceAccount}:(OI)(CI)M" | Out-Null
+# Fichiers publics (images produits) lisibles par IIS ; fichiers privés (pièces KYC, preuves) : API seule
+& icacls "$storage\private" /inheritance:r /grant:r "${AdminsGroup}:(OI)(CI)F" "${SystemAccount}:(OI)(CI)F" "${LocalServiceAccount}:(OI)(CI)M" | Out-Null
+& icacls "$storage\public" /grant "${IisUsers}:(OI)(CI)RX" | Out-Null
+# Cache des sites Next.js (écrit à l'exécution)
+foreach ($site in $Sites.Keys) { & icacls (Join-Path $app "sites\$site\.next") /grant "${LocalServiceAccount}:(OI)(CI)M" | Out-Null }
 
-# ---------------------------------------------------------------- 7. Configuration des services
-Step 'Configuration'
-$appUrl = "mysql://yianen_app:$($s.appPassword)@127.0.0.1:3306/yianen"
+# ------------------------------------------------------------------------------------------------ 3. Secrets
+$jwt = Get-OrCreateSecret $Root 'jwt-access-secret'
+$otp = Get-OrCreateSecret $Root 'otp-pepper'
+$payout = Get-OrCreateSecret $Root 'payout-data-key' { New-Base64Key }
+$meiliKey = Get-OrCreateSecret $Root 'meilisearch-master-key'
+$storageKey = Get-OrCreateSecret $Root 'storage-signing-key'
+
+# ------------------------------------------------------------------------------------------------ 4. Configuration
+$appUrl = "mysql://yianen_app:$appPass@127.0.0.1:$MySqlPort/yianen"
+$migUrl = "mysql://yianen_migrator:$migPass@127.0.0.1:$MySqlPort/yianen"
 $common = @"
 NODE_ENV=production
 APP_ENV=$AppEnv
 DATABASE_URL=$appUrl
-REDIS_URL=redis://127.0.0.1:6379
+REDIS_URL=redis://127.0.0.1:$RedisPort
 MEILISEARCH_HOST=http://127.0.0.1:$MeiliPort
-MEILISEARCH_API_KEY=$($s.meiliKey)
+MEILISEARCH_API_KEY=$meiliKey
 LOG_LEVEL=info
 "@
-$publicBase = ''
-if ($S3Bucket) { $publicBase = "https://$S3Bucket.s3.$S3Region.amazonaws.com" }
-$apiEnv = $common + @"
+Write-Utf8 "$config\api.env" ($common + @"
 
 API_PORT=$ApiPort
+CORS_ORIGINS=https://$StorefrontHost,https://$SellerHost,https://$AdminHost,https://$Domain
 TRUST_PROXY=true
-COOKIE_SECURE=true
-JWT_ACCESS_SECRET=$($s.jwt)
-OTP_PEPPER=$($s.pepper)
+SWAGGER_ENABLED=false
+JWT_ACCESS_SECRET=$jwt
+OTP_PEPPER=$otp
 OTP_DELIVERY=disabled
-PAYOUT_DATA_KEY=$($s.payoutKey)
+COOKIE_SECURE=true
+PAYOUT_DATA_KEY=$payout
 CLAMAV_HOST=127.0.0.1
-CLAMAV_PORT=3310
-S3_REGION=$S3Region
+CLAMAV_PORT=$ClamdPort
+STORAGE_DRIVER=local
+STORAGE_LOCAL_DIR=$storage
+STORAGE_SIGNING_KEY=$storageKey
+PUBLIC_API_URL=https://$ApiHost
+PUBLIC_ASSETS_BASE_URL=https://$StorefrontHost/media
+"@)
+Write-Utf8 "$config\worker.env" $common
+Write-Utf8 "$config\sites.env" @"
+NODE_ENV=production
+APP_ENV=$AppEnv
+HOSTNAME=127.0.0.1
+API_INTERNAL_URL=http://127.0.0.1:$ApiPort
+PUBLIC_SITE_URL=https://$StorefrontHost
+NEXT_TELEMETRY_DISABLED=1
 "@
-if ($S3Bucket) { $apiEnv += "`nS3_BUCKET_PUBLIC=$S3Bucket" }
-if ($S3PrivateBucket) { $apiEnv += "`nS3_BUCKET_PRIVATE=$S3PrivateBucket" }
-if ($publicBase) { $apiEnv += "`nPUBLIC_ASSETS_BASE_URL=$publicBase" }
-# Clés S3 (utilisateur IAM limité aux deux buckets) : à renseigner dans s3.env, jamais dans le dépôt
-$s3File = "$Root\config\s3.env"
-if (-not (Test-Path $s3File)) { Set-Content -Encoding ASCII $s3File "# Retirer les # et renseigner la cle IAM limitee aux buckets YIANEN, puis : Restart-Service yianen-api`n# S3_ACCESS_KEY_ID=`n# S3_SECRET_ACCESS_KEY=`n" }
-Set-Content -Encoding ASCII "$Root\config\api.env" $apiEnv
-Set-Content -Encoding ASCII "$Root\config\worker.env" $common
-Ok 'api.env, worker.env (et s3.env à compléter) dans le dossier protégé'
+Write-Utf8 "$config\meilisearch.toml" @"
+db_path = "$($meiliData -replace '\\', '/')"
+http_addr = "127.0.0.1:$MeiliPort"
+env = "production"
+master_key = "$meiliKey"
+no_analytics = true
+"@
+$jwt = $otp = $payout = $storageKey = $null
 
-# ---------------------------------------------------------------- 8. Services Windows (WinSW)
-Step 'Services Windows'
-$winsw = "$Root\bin\WinSW-x64.exe"
-if (-not (Test-Path $winsw)) {
-  Invoke-WebRequest "https://github.com/winsw/winsw/releases/download/$WinSwVersion/WinSW-x64.exe" -OutFile $winsw -UseBasicParsing
+# ------------------------------------------------------------------------------------------------ 5. Base de données
+Write-Host '== Base de données'
+$dbScripts = Join-Path $app 'api\node_modules\@yianen\database'
+function Invoke-Node([string] $Label, [string[]] $NodeArgs) {
+  & $node @NodeArgs
+  if ($LASTEXITCODE -ne 0) { throw "$Label en échec." }
 }
-$nodeExe = (Get-Command node).Source
-function Install-Svc($id, $name, $exe, $arguments, $workdir) {
-  $dir = "$Root\services\$id"
-  New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  Copy-Item $winsw "$dir\$id.exe" -Force
+try {
+  $env:MIGRATION_DATABASE_URL = $migUrl
+  $env:APP_DB_USER = 'yianen_app'
+  $env:APP_DB_HOST = '127.0.0.1'
+  Invoke-Node 'Migrations' @("$dbScripts\scripts\migrate-deploy.mjs")
+  Invoke-Node 'Contraintes et droits' @("$dbScripts\scripts\apply-sql.mjs")
+  $env:DATABASE_URL = $migUrl
+  if ($AdminEmail) { $env:SEED_SUPERADMIN_EMAIL = $AdminEmail; $env:SEED_SUPERADMIN_PASSWORD = $adminPassword }
+  Invoke-Node 'Référentiels' @("$dbScripts\dist\seed.cjs")
+  $env:DATABASE_URL = $appUrl
+  Invoke-Node 'Contrôle d''intégrité' @("$dbScripts\scripts\verify-integrity.mjs")
+} finally {
+  foreach ($v in @('MIGRATION_DATABASE_URL', 'APP_DB_USER', 'APP_DB_HOST', 'DATABASE_URL', 'SEED_SUPERADMIN_EMAIL', 'SEED_SUPERADMIN_PASSWORD')) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+  $adminPassword = $null
+}
+
+# ------------------------------------------------------------------------------------------------ 6. Antivirus
+if (-not (Get-Service 'ClamD' -ErrorAction SilentlyContinue)) {
+  Write-Host '== Antivirus ClamAV'
+  $db = Join-Path $ClamAvDir 'database'
+  New-Item -ItemType Directory -Force -Path $db | Out-Null
+  Write-Utf8 (Join-Path $ClamAvDir 'freshclam.conf') "DatabaseDirectory `"$db`"`r`nDatabaseMirror database.clamav.net`r`n"
+  Write-Utf8 (Join-Path $ClamAvDir 'clamd.conf') "DatabaseDirectory `"$db`"`r`nTCPSocket $ClamdPort`r`nTCPAddr 127.0.0.1`r`nStreamMaxLength 25M`r`nLogFile `"$logs\clamd.log`"`r`n"
+  & $freshclam "--config-file=$(Join-Path $ClamAvDir 'freshclam.conf')"
+  if ($LASTEXITCODE -ne 0) { throw 'Téléchargement des signatures ClamAV en échec (accès Internet du serveur ?).' }
+  & $clamd --install-service | Out-Null
+  Set-Service 'ClamD' -StartupType Automatic
+  $action = New-ScheduledTaskAction -Execute $freshclam -Argument "--config-file=`"$(Join-Path $ClamAvDir 'freshclam.conf')`""
+  $trigger = New-ScheduledTaskTrigger -Daily -At 3am
+  Register-ScheduledTask -TaskName 'YIANEN - signatures antivirus' -Action $action -Trigger $trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+}
+if ((Get-Service 'ClamD').Status -ne 'Running') { Start-Service 'ClamD' }
+
+# ------------------------------------------------------------------------------------------------ 7. Services
+Write-Host '== Services Windows'
+$winsw = Join-Path $app 'bin\WinSW-x64.exe'
+function Get-ServiceXml([string] $Id, [string] $Name, [string] $Exe, [string] $Arguments, [string] $WorkDir, [hashtable] $Env = @{}, [string[]] $Depends = @()) {
+  $envXml = ($Env.GetEnumerator() | ForEach-Object { "  <env name=`"$($_.Key)`" value=`"$(Escape-Xml $_.Value)`"/>" }) -join "`r`n"
+  $depXml = ($Depends | ForEach-Object { "  <depend>$_</depend>" }) -join "`r`n"
   @"
 <service>
-  <id>$id</id>
-  <name>$name</name>
-  <description>$name (YIANEN MARKETPLACE)</description>
-  <executable>$exe</executable>
-  <arguments>$arguments</arguments>
-  <workingdirectory>$workdir</workingdirectory>
+  <id>$Id</id>
+  <name>$Name</name>
+  <description>YIANEN MARKETPLACE - $Name</description>
+  <executable>$(Escape-Xml $Exe)</executable>
+  <arguments>$(Escape-Xml $Arguments)</arguments>
+  <workingdirectory>$(Escape-Xml $WorkDir)</workingdirectory>
   <startmode>Automatic</startmode>
-  <delayedAutoStart>true</delayedAutoStart>
+  <stoptimeout>20 sec</stoptimeout>
   <onfailure action="restart" delay="10 sec"/>
-  <onfailure action="restart" delay="30 sec"/>
   <resetfailure>1 hour</resetfailure>
+  <serviceaccount><domain>NT AUTHORITY</domain><user>LocalService</user><allowservicelogon>true</allowservicelogon></serviceaccount>
+  <logpath>$(Escape-Xml (Join-Path $logs $Id))</logpath>
   <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>8</keepFiles></log>
-  <logpath>$Root\logs</logpath>
+$envXml
+$depXml
 </service>
-"@ | Set-Content -Encoding UTF8 "$dir\$id.xml"
-  $existing = Get-Service -Name $id -ErrorAction SilentlyContinue
-  if ($existing) { & "$dir\$id.exe" stop | Out-Null; & "$dir\$id.exe" refresh | Out-Null } else { & "$dir\$id.exe" install | Out-Null }
-  & "$dir\$id.exe" start | Out-Null
-  Ok "$name"
+"@
 }
-Install-Svc 'yianen-meilisearch' 'YIANEN Meilisearch' $meiliExe "--db-path `"$Root\data\meilisearch\data.ms`" --http-addr 127.0.0.1:$MeiliPort --master-key $($s.meiliKey) --env production --no-analytics" "$Root\data\meilisearch"
-Start-Sleep -Seconds 3
-Install-Svc 'yianen-api' 'YIANEN API' $nodeExe "--env-file=`"$Root\config\api.env`" --env-file=`"$Root\config\s3.env`" dist\main.js" "$Root\app\apps\api"
-Install-Svc 'yianen-worker' 'YIANEN Worker' $nodeExe "--env-file=`"$Root\config\worker.env`" dist\main.js" "$Root\app\apps\worker"
-
-# ---------------------------------------------------------------- 9. Vérification
-Step 'Vérification'
-Start-Sleep -Seconds 8
-try {
-  $r = Invoke-RestMethod "http://127.0.0.1:$ApiPort/health/ready" -TimeoutSec 15
-  Ok "API prête : $($r | ConvertTo-Json -Compress)"
-} catch {
-  Write-Host "  L’API ne répond pas encore : voir $Root\logs\yianen-api.out.log et .err.log" -ForegroundColor Yellow
+Install-WinSWService $Root $winsw 'yianen-meilisearch' (Get-ServiceXml 'yianen-meilisearch' 'Recherche (Meilisearch)' (Join-Path $app 'bin\meilisearch.exe') "--config-file-path `"$config\meilisearch.toml`"" $meiliData)
+Install-WinSWService $Root $winsw 'yianen-api' (Get-ServiceXml 'yianen-api' 'API' $node "--env-file=`"$config\api.env`" dist\main.js" (Join-Path $app 'api') @{} @('yianen-mysql', $memurai.Name, 'yianen-meilisearch', 'ClamD'))
+Install-WinSWService $Root $winsw 'yianen-worker' (Get-ServiceXml 'yianen-worker' 'Worker' $node "--env-file=`"$config\worker.env`" dist\main.js" (Join-Path $app 'worker') @{} @('yianen-mysql', $memurai.Name, 'yianen-meilisearch'))
+foreach ($site in $Sites.Keys) {
+  $label = @{ storefront = 'Boutique'; seller = 'Espace vendeur'; admin = 'Back-office' }[$site]
+  Install-WinSWService $Root $winsw "yianen-$site" (Get-ServiceXml "yianen-$site" $label $node "--env-file=`"$config\sites.env`" server.js" (Join-Path $app "sites\$site") @{ PORT = "$($Sites[$site])" } @('yianen-api'))
 }
+# Les dossiers des services contiennent seulement le lanceur et sa description (aucun secret)
+Protect-Dir (Join-Path $Root 'services') @($LocalServiceAccount)
 
-# ---------------------------------------------------------------- 10. IIS (reverse proxy HTTPS)
-if ($ApiDomain) {
-  Step "Site IIS $ApiDomain → 127.0.0.1:$ApiPort"
-  Import-Module WebAdministration -ErrorAction SilentlyContinue
-  if (-not (Get-Module WebAdministration)) {
-    Write-Host '  IIS absent : installer IIS, URL Rewrite et ARR puis relancer le script.' -ForegroundColor Yellow
-  } else {
-    Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name 'enabled' -Value 'True' -ErrorAction SilentlyContinue
-    Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name 'preserveHostHeader' -Value 'True' -ErrorAction SilentlyContinue
-    # Variable serveur réécrite par la règle (X-Forwarded-Proto) : à autoriser au niveau du serveur
-    $allowed = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/rewrite/allowedServerVariables' -Name '.' -ErrorAction SilentlyContinue
-    if (-not ($allowed.Collection | Where-Object { $_.name -eq 'HTTP_X_FORWARDED_PROTO' })) {
-      Add-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/rewrite/allowedServerVariables' -Name '.' -Value @{ name = 'HTTP_X_FORWARDED_PROTO' }
-    }
-    $site = "$Root\iis\$ApiDomain"
-    New-Item -ItemType Directory -Force -Path $site | Out-Null
-    Copy-Item "$Root\app\infrastructure\windows\web.config" "$site\web.config" -Force
-    (Get-Content "$site\web.config" -Raw).Replace('__API_PORT__', "$ApiPort") | Set-Content -Encoding UTF8 "$site\web.config"
-    if (-not (Get-Website -Name "YIANEN-API" -ErrorAction SilentlyContinue)) {
-      New-Website -Name 'YIANEN-API' -PhysicalPath $site -HostHeader $ApiDomain -Port 80 | Out-Null
-    }
-    Ok "site IIS créé (HTTP). Certificat HTTPS : lancer win-acme (wacs.exe) et choisir le site YIANEN-API."
-  }
+Start-Service 'yianen-meilisearch'
+if (-not (Wait-Http "http://127.0.0.1:$MeiliPort/health" 60)) { throw "Meilisearch ne répond pas : voir $logs\yianen-meilisearch." }
+Start-Service 'yianen-api'
+$ready = Wait-Http "http://127.0.0.1:$ApiPort/health/ready" 90
+if (-not $ready -or $ready.StatusCode -ne 200) { throw "L'API ne répond pas « ok » : voir $logs\yianen-api (et /health/ready)." }
+Start-Service 'yianen-worker'
+foreach ($site in $Sites.Keys) {
+  Start-Service "yianen-$site"
+  $r = Wait-Http "http://127.0.0.1:$($Sites[$site])/etat" 90
+  if (-not $r -or $r.StatusCode -ne 200) { throw "Le site $site ne répond pas : voir $logs\yianen-$site." }
 }
 
-Write-Host "`nInstallation terminée." -ForegroundColor Green
-Write-Host "Prochaine étape : donner l'URL HTTPS de l'API (https://$ApiDomain) à Claude pour brancher les sites Vercel."
+# ------------------------------------------------------------------------------------------------ 8. Contrôles
+foreach ($port in @($ApiPort, $MeiliPort, $MySqlPort, $RedisPort, $ClamdPort) + $Sites.Values) { Assert-LoopbackOnly $port }
+Write-Host ''
+Write-Host "YIANEN $(if ($firstInstall) { 'installé' } else { 'mis à jour' }) : $(($version -split "`r?`n")[1]), $(($version -split "`r?`n")[2])."
+Write-Host "Tous les services écoutent sur 127.0.0.1 uniquement. Étape suivante$(if ($firstInstall) { ' : configure-iis.ps1 (sites IIS), puis install-certificates.ps1' } else { ' : vérifier https://' + $StorefrontHost + '/etat' })."
+if (-not $firstInstall) { Write-Host "Retour arrière si besoin : .\rollback-yianen.ps1 -Root $Root" }

@@ -106,6 +106,17 @@ La boutique est toujours déduite du jeton (`SellerContext`) ; une ressource d'u
 - Recherche d'un compte avant d'en faire un livreur : par téléphone ou e-mail exact uniquement (`couriers:manage`), pas de liste des utilisateurs.
 - Envoi de fichiers directement au stockage (formulaire présigné à durée courte, taille et type contrôlés, puis vérification du type réel côté API) ; descriptions produit nettoyées côté API.
 
+## 6 septies. Hébergement sur le serveur Windows et stockage local (12/12/2026)
+- **Écoute** : seul IIS est exposé (80/443). L'API, les sites, MySQL, Memurai, Meilisearch et clamd n'écoutent que sur `127.0.0.1`. Les scripts le vérifient et s'arrêtent sinon.
+- **Comptes et droits** : les services tournent sous `LocalService`. `secrets\`, `mysql-data\` et `backups\` sont réservés aux administrateurs et à SYSTEM. La racine `C:\YIANEN` est fermée aux autres utilisateurs du serveur.
+- **Secrets** : ils sont générés sur le serveur, ne sont jamais affichés et ne sont jamais régénérés. Le mot de passe du super administrateur est saisi masqué : seule son empreinte argon2id est enregistrée.
+- **Stockage local** :
+  - Envoi et consultation passent par des liens signés HMAC-SHA256 (`STORAGE_SIGNING_KEY`), comparés en temps constant. Ils sont limités à une action (envoi ou lecture), un dossier, une clé, une taille et une échéance (10 min pour l'envoi, 5 min pour la lecture).
+  - Les clés sont vérifiées par motif strict : un chemin hors du dossier est impossible, même avec un lien correctement signé.
+  - L'écriture est atomique (fichier temporaire, puis renommage). Un dépassement de taille n'écrit rien.
+  - Les pièces privées ne sont jamais servies par IIS. L'API les rend avec un type déduit du contenu, `no-store`, `nosniff` et une CSP restrictive.
+  - Les images publiques sont servies par IIS sans exécution ni liste du dossier, avec une CSP `sandbox`.
+
 ## 7. HTTP
 
 helmet (en-têtes de sécurité), CORS limité aux origines configurées, corps JSON ≤ 1 Mo, `X-Powered-By` retiré, identifiant de requête, format d'erreur unique sans fuite d'information interne, validation stricte de toutes les entrées (Zod, erreurs 422 par champ).

@@ -55,4 +55,4 @@ Toutes listées et commentées dans `.env.example`. API et worker refusent de d�
 - Parcours Playwright back-office : comptes et données créés par la même fixture (`E2E_SEED=0` pour s'en passer) ; variables `SELLER_URL`, `ADMIN_URL`, `API_URL`.
 - Vercel (applications Next.js uniquement) : voir `docs/DEPLOIEMENT_VERCEL.md` ; chaque application a son `vercel.json`.
 
-- Windows Server sans Docker : voir `docs/DEPLOIEMENT_WINDOWS.md` (`infrastructure/windows/install-yianen.ps1`, `update-yianen.ps1`).
+- **Hébergement retenu (12/12/2026) : le VPS Windows Server 2022**, tout sur le serveur (sites, API, worker, MySQL, Memurai, Meilisearch, ClamAV, fichiers), sans S3 ni Vercel. Publication autonome construite hors du serveur (`infrastructure/windows/build-release.mjs`), installation, mise à jour, retour arrière et sauvegardes par scripts PowerShell : voir `docs/DEPLOIEMENT_WINDOWS.md`.

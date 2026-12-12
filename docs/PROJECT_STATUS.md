@@ -1,6 +1,6 @@
 # YIANEN MARKETPLACE — PROJECT STATUS
 
-Dernière mise à jour : 05/12/2026
+Dernière mise à jour : 12/12/2026
 
 ## Phase en cours
 **Phase 12 — Espace vendeur et back-office : livrée.** La Phase 9 (paiements électroniques) reste en attente des comptes sandbox CinetPay / PayDunya.
@@ -13,6 +13,18 @@ Dernière mise à jour : 05/12/2026
 | 11 — Site marchand et espace client | ✅ |
 | 12 — Espace vendeur et back-office | ✅ |
 | 13 → 15 | à venir |
+
+## Hébergement (12/12/2026) — tout sur le serveur Windows
+
+Décision : même principe qu'AkwabaHotels. **Tout tourne sur le VPS OVH (Windows Server 2022)** : les trois sites, l'API, le worker, MySQL 8.4, Memurai, Meilisearch, ClamAV et les fichiers. Il n'y a plus ni S3 ni Vercel. Procédure : [DEPLOIEMENT_WINDOWS.md](DEPLOIEMENT_WINDOWS.md).
+
+| Livrable | Preuve |
+|---|---|
+| **Stockage local** (`STORAGE_DRIVER=local`). Le navigateur envoie le fichier à l'API par un lien signé HMAC, valable 10 minutes, limité à une clé, un dossier et une taille. L'écriture est atomique. Les fichiers privés se consultent par un lien signé de 5 minutes. Les chemins sont verrouillés (aucune sortie du dossier). Les images publiques sont servies par IIS sous `/media`. | 3 tests API e2e (parcours vendeur complet, liens falsifiés, expirés ou de mauvais type, taille, traversée de dossier, faux PNG supprimé) + 7 tests unitaires |
+| **Publication autonome** (`infrastructure/windows/build-release.mjs`). Elle contient l'API et le worker avec leurs dépendances de production (argon2 Windows x64), les trois sites Next.js mis à plat (sans liens symboliques), Meilisearch, WinSW, les scripts et le fichier VERSION. | publication démarrée telle quelle : API, worker et 3 sites ; **Playwright complet sur cette publication, avec le stockage local** |
+| **Migrations sans moteur natif Prisma** (`database/scripts/migrate-deploy.mjs`), compatibles avec la table `_prisma_migrations`. Le seed est compilé (`dist/seed.cjs`). | base vierge migrée → schéma identique à la base de développement ; seed et contrôle d'intégrité OK |
+| Correction de `apply-sql.mjs` : un bloc de contraintes à plusieurs instructions échouait sur une base neuve. | base vierge : 31 contraintes posées |
+| **Scripts PowerShell** : MySQL, installation et mise à jour, IIS (4 sites, aucun conflit avec les sites existants), certificats win-acme, sauvegarde nocturne, contrôle de restauration, retour arrière. | ⚠ non exécutés sur un vrai Windows Server : à valider à la première installation |
 
 ## Phase 12 — Livrables et preuves
 
@@ -30,7 +42,7 @@ Dernière mise à jour : 05/12/2026
 | Accessibilité : 0 violation axe grave sur candidature et comptabilité ; menu tiroir mobile du portail vendeur | Playwright |
 | 168 routes documentées (OpenAPI) + client typé régénéré | contrôle CI |
 
-**Total projet : 309 tests automatisés, tous verts** — 185 unitaires, 58 API e2e, 7 worker e2e, 8 contrôles d'intégrité base, 51 Playwright.
+**Total projet : 320 tests automatisés, tous verts** — 193 unitaires, 61 API e2e, 7 worker e2e, 8 contrôles d'intégrité base, 51 Playwright (relancés le 12/12/2026 sur la publication Windows, stockage local).
 
 ## Décisions de la phase
 - **Délai d'ouverture d'un litige** : nouveau paramètre `disputes.open_window_days`, laissé à `null` (non inventé) ; tant qu'il n'est pas fixé, l'ouverture répond 503 `SETTING_MISSING`. À fixer avec les CGV.
@@ -46,7 +58,7 @@ Dernière mise à jour : 05/12/2026
 - Gestion des collaborateurs d'une boutique (inviter un employé) et attribution des rôles du personnel depuis l'écran : non livrées dans cette phase (l'API d'attribution des rôles existe) — à ajouter en complément de la Phase 13.
 - Avis clients et favoris : non commencés.
 - Remboursements et paiement en ligne : Phase 9. Une décision « en faveur du client » garde les fonds bloqués d'ici là.
-- Images : affichage public dépendant du stockage (bucket public en dev Docker ; règle CORS `POST` à poser sur le bucket en production — Phase 14).
+- Hébergement Windows : scripts non encore exécutés sur le serveur ; Memurai Enterprise (payant) nécessaire en production.
 - Envoi réel des SMS et notifications : Phase 13.
 - Tests e2e du worker : sortie forcée de Jest (connexions BullMQ parfois lentes à se fermer après des tests tous réussis).
 

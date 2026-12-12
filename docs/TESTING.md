@@ -22,22 +22,22 @@
 5. Playwright tourne en **desktop et mobile** (Pixel 7) — la majorité des clients naviguent sur smartphone.
 6. Aucun test ne déclenche de paiement réel : prestataires en mode sandbox uniquement (Phase 9).
 
-## Inventaire au 05/12/2026 (Phase 12)
+## Inventaire au 12/12/2026 (Phase 12 + hébergement Windows)
 
 | Suite | Tests | Résultat |
 |---|---|---|
 | domain | 88 | ✅ couverture 100 % |
 | utils | 8 | ✅ couverture 100 % |
-| validation | 33 | ✅ couverture 100 % |
+| validation | 34 | ✅ couverture 100 % (+ variables du stockage local) |
 | search | 4 | ✅ |
 | web (socle client) | 4 | ✅ erreurs API, redirections internes, formats, formulaires |
-| api (unitaires) | 20 | ✅ |
-| api (e2e) | 58 | ✅ + litiges (délai non paramétré, ouverture, retenue, échanges, décision vendeur / client, refus hors délai ou avant livraison), tableaux de bord (agrégats, blocs selon permissions), recherche d'un compte livreur, file du hub |
+| api (unitaires) | 27 | ✅ + stockage local : clés sûres, liens signés (échéance, falsification), écriture atomique, plafond de taille |
+| api (e2e) | 61 | ✅ + **stockage local** (parcours vendeur pièces + image sur disque, consultation admin, liens falsifiés/expirés/de mauvais type, traversée de dossier, faux PNG supprimé) + litiges (délai non paramétré, ouverture, retenue, échanges, décision vendeur / client, refus hors délai ou avant livraison), tableaux de bord (agrégats, blocs selon permissions), recherche d'un compte livreur, file du hub |
 | worker (e2e) | 7 | ✅ |
 | ui (composants) | 28 | ✅ |
 | verify-integrity | 8 | ✅ |
-| Playwright | 51 | ✅ site marchand (44, inchangés) + **back-office (7)** : client refusé au back-office ; candidature vendeur ; produit créé avec photo envoyée au stockage → stock → modération → publication ; commande acceptée / préparée / prête → collecte ; créneau → tournée → collecte par le livreur (API) → réception au hub → contrôle → emballage → envoi ; règle de commission proposée, refus d'auto-approbation, approbation par un second administrateur ; files d'attente et balance ; menu tiroir mobile ; **axe WCAG 2.1 AA** |
-| **Total** | **309** | |
+| Playwright | 51 | ✅ **relancés sur la publication Windows (sites autonomes, API en stockage local)** — site marchand (44, inchangés) + **back-office (7)** : client refusé au back-office ; candidature vendeur ; produit créé avec photo envoyée au stockage → stock → modération → publication ; commande acceptée / préparée / prête → collecte ; créneau → tournée → collecte par le livreur (API) → réception au hub → contrôle → emballage → envoi ; règle de commission proposée, refus d'auto-approbation, approbation par un second administrateur ; files d'attente et balance ; menu tiroir mobile ; **axe WCAG 2.1 AA** |
+| **Total** | **320** | |
 
 Les parcours Playwright utilisent un jeu de données dédié (`tests/e2e/fixtures/storefront-data.ts`) : un client par appareil simulé, un acheteur pour les parcours back-office, le titulaire de la Boutique E2E (rôle vendeur), un candidat vendeur, deux super-administrateurs (double validation), un livreur et un hub ; compteurs de limitation remis à zéro, stock remis à niveau. Les parcours back-office s'exécutent en série sur le projet desktop (une seule commande traverse toute la chaîne).
 

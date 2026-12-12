@@ -65,6 +65,14 @@ export const apiEnvSchema = serverEnvSchema
     S3_BUCKET_PUBLIC: z.string().min(3).default('yianen-public'),
     S3_BUCKET_PRIVATE: z.string().min(3).default('yianen-private'),
     PUBLIC_ASSETS_BASE_URL: z.url().default('http://localhost:9000/yianen-public'),
+    // --- Stockage : « s3 » (S3/MinIO) ou « local » (disque du serveur, hébergement Windows sans S3)
+    STORAGE_DRIVER: z.enum(['s3', 'local']).default('s3'),
+    /** Dossier racine du stockage local : sous-dossiers public\ (servi par IIS sous /media) et private\ (lu par l'API seule). */
+    STORAGE_LOCAL_DIR: z.string().optional(),
+    /** Clé HMAC des liens d'envoi et de consultation du stockage local (32 caractères minimum). */
+    STORAGE_SIGNING_KEY: z.string().min(32, 'Au moins 32 caractères aléatoires').optional(),
+    /** Adresse publique de l'API, pour construire ces liens (ex. https://api.yianen.ci). */
+    PUBLIC_API_URL: z.url().optional(),
     // --- Antivirus des documents (clamd) — obligatoire hors DEVELOPMENT
     CLAMAV_HOST: z.string().optional(),
     CLAMAV_PORT: z.coerce.number().int().default(3310),
@@ -77,6 +85,11 @@ export const apiEnvSchema = serverEnvSchema
     }
     if (!env.CLAMAV_HOST && env.APP_ENV !== 'DEVELOPMENT') {
       ctx.addIssue({ code: 'custom', path: ['CLAMAV_HOST'], message: 'Antivirus obligatoire hors DEVELOPMENT' });
+    }
+    if (env.STORAGE_DRIVER === 'local') {
+      for (const k of ['STORAGE_LOCAL_DIR', 'STORAGE_SIGNING_KEY', 'PUBLIC_API_URL'] as const) {
+        if (!env[k]) ctx.addIssue({ code: 'custom', path: [k], message: 'Obligatoire avec STORAGE_DRIVER=local' });
+      }
     }
     if (!env.COOKIE_SECURE && env.APP_ENV === 'PRODUCTION') {
       ctx.addIssue({ code: 'custom', path: ['COOKIE_SECURE'], message: 'Cookies sécurisés obligatoires en PRODUCTION' });

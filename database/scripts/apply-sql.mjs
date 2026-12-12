@@ -27,7 +27,9 @@ const log = (...a) => console.log('[apply-sql]', ...a);
 
 // 1. CHECK
 const raw = fs.readFileSync(path.join(here, '..', 'sql', 'constraints.sql'), 'utf8');
-const blocks = raw.split(/^-- @@.*$/m).slice(1).map((b) => b.replace(/^--.*$/gm, '').trim()).filter(Boolean);
+// Un bloc « -- @@ table » peut contenir plusieurs instructions : chacune est vérifiée et appliquée séparément.
+const blocks = raw.split(/^-- @@.*$/m).slice(1).map((b) => b.replace(/^--.*$/gm, '').trim()).filter(Boolean)
+  .flatMap((b) => b.split(/;\s*$/m).map((s) => s.trim()).filter(Boolean));
 let added = 0;
 for (const stmt of blocks) {
   const name = stmt.match(/ADD CONSTRAINT `([^`]+)`/)[1];

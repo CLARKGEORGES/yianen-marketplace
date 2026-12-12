@@ -50,3 +50,13 @@ describe('clé de chiffrement des reversements', () => {
     expect(parseEnv(apiEnvSchema, baseEnv).PAYOUT_DATA_KEY).toBe(baseEnv.PAYOUT_DATA_KEY);
   });
 });
+
+describe('stockage local (hébergement Windows)', () => {
+  it('S3 par défaut ; en local, dossier, clé des liens et adresse de l’API obligatoires', () => {
+    expect(parseEnv(apiEnvSchema, baseEnv).STORAGE_DRIVER).toBe('s3');
+    expect(() => parseEnv(apiEnvSchema, { ...baseEnv, STORAGE_DRIVER: 'local' })).toThrow(/STORAGE_LOCAL_DIR[\s\S]*STORAGE_SIGNING_KEY[\s\S]*PUBLIC_API_URL/);
+    expect(() => parseEnv(apiEnvSchema, { ...baseEnv, STORAGE_DRIVER: 'local', STORAGE_LOCAL_DIR: 'C:\\YIANEN\\data\\storage', STORAGE_SIGNING_KEY: 'courte', PUBLIC_API_URL: 'https://api.yianen.ci' })).toThrow('STORAGE_SIGNING_KEY');
+    const env = parseEnv(apiEnvSchema, { ...baseEnv, STORAGE_DRIVER: 'local', STORAGE_LOCAL_DIR: 'C:\\YIANEN\\data\\storage', STORAGE_SIGNING_KEY: 'x'.repeat(32), PUBLIC_API_URL: 'https://api.yianen.ci' });
+    expect(env.STORAGE_LOCAL_DIR).toBe('C:\\YIANEN\\data\\storage');
+  });
+});
