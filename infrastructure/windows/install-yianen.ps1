@@ -10,7 +10,7 @@
   Mise à jour : la même commande avec la nouvelle publication, sans -AdminEmail.
 
   Déroulé :
-    1. contrôles (Node, MySQL, Memurai, ClamAV, publication complète et construite pour ce domaine) ;
+    1. contrôles (Node, MySQL, Memurai, ClamAV, publication complète) ;
     2. arrêt des services YIANEN, version en place gardée dans <Root>\app.previous (retour arrière : rollback-yianen.ps1),
        copie de la nouvelle version dans <Root>\app ;
     3. secrets créés à la PREMIÈRE installation puis toujours réutilisés, jamais affichés (<Root>\secrets) ;
@@ -68,9 +68,6 @@ foreach ($p in @('api\dist\main.js', 'api\node_modules\@yianen\database\dist\see
   if (-not (Test-Path (Join-Path $Release $p))) { throw "Publication incomplète : $p introuvable dans $Release." }
 }
 $version = Get-Content -Raw (Join-Path $Release 'VERSION')
-if ($version -notmatch [regex]::Escape("boutique https://$StorefrontHost")) {
-  throw "Cette publication a été construite pour une autre adresse de boutique (voir VERSION) : relancer build-release.mjs --storefront-url https://$StorefrontHost"
-}
 if (-not (Get-Service 'yianen-mysql' -ErrorAction SilentlyContinue)) { throw 'Service yianen-mysql absent : lancer d''abord install-mysql.ps1.' }
 if ((Get-Service 'yianen-mysql').Status -ne 'Running') { Start-Service 'yianen-mysql' }
 $migPass = Get-StoredSecret $Root 'mysql-yianen-migrator'
@@ -180,6 +177,7 @@ APP_ENV=$AppEnv
 HOSTNAME=127.0.0.1
 API_INTERNAL_URL=http://127.0.0.1:$ApiPort
 PUBLIC_SITE_URL=https://$StorefrontHost
+STOREFRONT_URL=https://$StorefrontHost
 NEXT_TELEMETRY_DISABLED=1
 "@
 Write-Utf8 "$config\meilisearch.toml" @"

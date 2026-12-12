@@ -15,7 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="fr-CI">
       <body>
-        <Providers>{children}</Providers>
+        <Providers storefrontUrl={process.env.STOREFRONT_URL ?? 'http://localhost:3000'}>{children}</Providers>
       </body>
     </html>
   );

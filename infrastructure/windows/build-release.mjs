@@ -2,7 +2,7 @@
 // Construit la publication autonome pour le serveur Windows (principe AkwabaHotels) : tout est compilé et
 // rassemblé ici, sur le poste de build ; le serveur n'a besoin ni de Git, ni de pnpm, ni d'accès à npm.
 //
-//   node infrastructure/windows/build-release.mjs --storefront-url https://www.yianen.ci
+//   node infrastructure/windows/build-release.mjs
 //
 // Produit release/yianen-AAAAMMJJ-HHMMSS/ (et le .zip à côté) :
 //   api\        API NestJS compilée + node_modules de production (argon2 en binaire Windows x64)
@@ -10,10 +10,10 @@
 //   sites\storefront, sites\seller, sites\admin   sites Next.js autonomes (output standalone)
 //   bin\        meilisearch.exe, WinSW-x64.exe
 //   deploy\     scripts PowerShell d'installation et de mise à jour, web.config IIS
-//   VERSION     commit, date, adresse de la boutique
+//   VERSION     commit, date
+// La publication ne dépend d'aucun domaine : les adresses sont lues à l'exécution (config\*.env sur le serveur).
 //
-// Options : --storefront-url (obligatoire : utilisée au build par l'espace vendeur), --out <dossier>,
-//           --skip-build (réutilise les builds existants), --no-zip.
+// Options : --out <dossier>, --skip-build (réutilise les builds existants), --no-zip.
 import { execFileSync } from 'node:child_process';
 import { cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -30,8 +30,6 @@ const SITES = ['storefront', 'seller', 'admin'];
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : def; };
 const flag = (name) => args.includes(`--${name}`);
-const storefrontUrl = opt('storefront-url');
-if (!storefrontUrl || !/^https?:\/\/[^/]+$/.test(storefrontUrl)) throw new Error('--storefront-url https://www.<domaine> obligatoire (sans / final)');
 
 const log = (...a) => console.log('[release]', ...a);
 const run = (cmd, argv, extra = {}) => execFileSync(cmd, argv, { cwd: ROOT, stdio: 'inherit', ...extra, env: { ...process.env, ...extra.env } });
@@ -40,11 +38,11 @@ const outRoot = resolve(ROOT, opt('out', 'release'));
 const out = join(outRoot, `yianen-${stamp}`);
 mkdirSync(out, { recursive: true });
 
-// 1. Compilation (le build Next fige NEXT_PUBLIC_STOREFRONT_URL dans l'espace vendeur)
+// 1. Compilation
 if (!flag('skip-build')) {
   log('compilation…');
   run('pnpm', ['turbo', 'run', 'build', '--filter=@yianen/api', '--filter=@yianen/worker', ...SITES.map((s) => `--filter=@yianen/${s}`)],
-    { env: { NEXT_PUBLIC_STOREFRONT_URL: storefrontUrl, NEXT_TELEMETRY_DISABLED: '1' } });
+    { env: { NEXT_TELEMETRY_DISABLED: '1' } });
 }
 
 // 2. API et worker : dépendances de production seules, dossiers réels (pas de liens symboliques)
@@ -162,7 +160,7 @@ cpSync(deploySrc, join(out, 'deploy'), { recursive: true, filter: (p) => !p.ends
 let commit = 'inconnu';
 try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT }).toString().trim(); } catch { /* hors dépôt */ }
 const dirty = (() => { try { return execFileSync('git', ['status', '--porcelain'], { cwd: ROOT }).toString().trim() ? ' (modifications non validées)' : ''; } catch { return ''; } })();
-writeFileSync(join(out, 'VERSION'), [`YIANEN MARKETPLACE`, `publication ${stamp}`, `commit ${commit}${dirty}`, `boutique ${storefrontUrl}`, `meilisearch ${MEILI_VERSION}`, `winsw ${WINSW_VERSION}`, ''].join('\r\n'));
+writeFileSync(join(out, 'VERSION'), [`YIANEN MARKETPLACE`, `publication ${stamp}`, `commit ${commit}${dirty}`, `meilisearch ${MEILI_VERSION}`, `winsw ${WINSW_VERSION}`, ''].join('\r\n'));
 
 // 7. Archive
 if (!flag('no-zip')) {

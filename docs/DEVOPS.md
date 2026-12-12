@@ -49,7 +49,7 @@ Toutes listées et commentées dans `.env.example`. API et worker refusent de d�
 ## Portail vendeur et back-office (Phase 12)
 
 - Même architecture que le site marchand : chaque application relaie `/v1/*` vers `API_INTERNAL_URL` (obligatoire en production). Pages d'état technique sur `/etat` (supervision, tests de fumée).
-- `NEXT_PUBLIC_STOREFRONT_URL` (portail vendeur, à la construction) : liens vers l'inscription et la boutique publique.
+- `STOREFRONT_URL` (portail vendeur, lue à l'exécution) : liens vers l'inscription et la boutique publique.
 - **Stockage** : les navigateurs envoient photos et pièces directement au bucket (formulaire présigné). En production, poser sur les buckets une règle CORS autorisant `POST` depuis les origines du portail vendeur et du back-office (Terraform, Phase 15) ; le bucket public doit être lisible pour l'affichage des images (ou servi par CloudFront).
 - Développement local sans Docker (moto) : créer les buckets `yianen-public` / `yianen-private` (`curl -X PUT http://127.0.0.1:9000/yianen-public`).
 - Parcours Playwright back-office : comptes et données créés par la même fixture (`E2E_SEED=0` pour s'en passer) ; variables `SELLER_URL`, `ADMIN_URL`, `API_URL`.

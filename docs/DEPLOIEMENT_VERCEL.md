@@ -37,7 +37,7 @@ Chaque dossier contient un `vercel.json` : installation pnpm à la racine du mon
 | `PUBLIC_SITE_URL` | ✔ | | | `https://yianen.ci` |
 | `APP_ENV` | ✔ | ✔ | ✔ | `PRODUCTION` uniquement en production (sinon rien n'est indexable) |
 | `SUPPORT_PHONE` / `SUPPORT_EMAIL` / `SUPPORT_HOURS` | ✔ | | | facultatif (masqué si vide) |
-| `NEXT_PUBLIC_STOREFRONT_URL` | | ✔ | | `https://yianen.ci` (lue à la construction) |
+| `STOREFRONT_URL` | | ✔ | | `https://yianen.ci` (lue à l'exécution) |
 
 Côté API : `COOKIE_SECURE=true`, `TRUST_PROXY` réglé pour l'hébergeur de l'API (les applications transmettent l'IP du client dans `X-Forwarded-For`).
 

@@ -75,8 +75,8 @@ Sur un poste avec le dépôt, Node 22 et pnpm :
 
 ```bash
 pnpm install --frozen-lockfile
-node infrastructure/windows/build-release.mjs --storefront-url https://www.<domaine>
-# → release/yianen-AAAAMMJJ-HHMMSS/ et release/yianen-AAAAMMJJ-HHMMSS.zip (environ 150 Mo)
+node infrastructure/windows/build-release.mjs
+# → release/yianen-AAAAMMJJ-HHMMSS/ et release/yianen-AAAAMMJJ-HHMMSS.zip (environ 200 Mo)
 ```
 
 La publication contient :
@@ -84,9 +84,9 @@ La publication contient :
 - les trois sites Next.js autonomes (`server.js`) ;
 - `meilisearch.exe` et `WinSW-x64.exe` ;
 - les scripts `deploy\` ;
-- un fichier `VERSION` (commit, date, adresse de la boutique).
+- un fichier `VERSION` (commit, date).
 
-L'adresse de la boutique est intégrée au moment du build, pour les liens de l'espace vendeur. Le script d'installation refuse donc une publication construite pour un autre domaine.
+La publication ne dépend d'aucun domaine. Les adresses sont écrites sur le serveur par `install-yianen.ps1` (`config\*.env`) et lues au démarrage : la même publication sert la recette comme la production.
 
 ## 4. Première installation
 

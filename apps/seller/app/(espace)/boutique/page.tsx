@@ -3,9 +3,8 @@ import { ImagePlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Alert, Button, Card, Label, Switch, toast } from '@yianen/ui';
 import { errorMessage, Field, fieldErrors, Loaded, Section, TextareaField, uploadPresigned, useAuth, useResource } from '@yianen/web';
+import { useStorefrontUrl } from '@/lib/storefront-url';
 import type { Store } from '@/lib/types';
-
-const STOREFRONT = process.env.NEXT_PUBLIC_STOREFRONT_URL ?? 'http://localhost:3000';
 
 function ImagePicker({ label, purpose, current, onUploaded }: { label: string; purpose: 'STORE_LOGO' | 'STORE_BANNER'; current: string | null; onUploaded: (key: string, preview: string) => void }) {
   const { api } = useAuth();
@@ -84,6 +83,7 @@ function StoreForm({ store, reload }: { store: Store; reload: () => Promise<void
 
 export default function Page() {
   const res = useResource<Store>('/seller/store');
+  const STOREFRONT = useStorefrontUrl();
   return (
     <Loaded resource={res}>
       {(s) => (
